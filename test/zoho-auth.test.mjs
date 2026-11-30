@@ -17,7 +17,7 @@ const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const idToken = claims => `${b64({ alg: 'RS256' })}.${b64(claims)}.sig`;
 const freePort = () => new Promise(resolve => { const s = createServer().listen(0, () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
-async function setup({ people = { 'asha@beforest.co': { name: 'Asha', level: 'leader' } }, zohoEmail = 'asha@beforest.co' } = {}) {
+async function setup({ people = { 'asha@beforest.co': { name: 'Asha', level: 'leader' } }, zohoEmail = 'asha@beforest.co', users = `seshu:employee:${STATIC}` } = {}) {
   const port = await freePort();
   const base = `http://localhost:${port}`;
   const zoho = readZohoConfig({ ZOHO_CLIENT_ID: ZOHO_ID, ZOHO_CLIENT_SECRET: 'zoho-secret', KMS_AUTH_SIGNING_KEY: 's'.repeat(40), KMS_PUBLIC_URL: base });
@@ -33,7 +33,7 @@ async function setup({ people = { 'asha@beforest.co': { name: 'Asha', level: 'le
     throw new Error(`unexpected fetch ${url}`);
   };
   const lookup = async email => state.people[email] ?? null;
-  const app = createApp(config, { fetchImpl, zoho, lookup, auth: readAuthConfig({ MCP_USERS: `seshu:employee:${STATIC}` }), network: readNetworkConfig({}) });
+  const app = createApp(config, { fetchImpl, zoho, lookup, auth: readAuthConfig({ MCP_USERS: users }), network: readNetworkConfig({}) });
   const listener = await new Promise(resolve => { const s = app.listen(port, '127.0.0.1', () => resolve(s)); });
   return { base, state, close: () => new Promise(resolve => listener.close(resolve)) };
 }
@@ -136,5 +136,22 @@ test('per-person tokens keep working next to Zoho sign-in; a forged callback sta
     assert.equal(ok.status, 200);
     const forged = await fetch(`${s.base}/oauth/callback?code=x&state=${b64({ c: 'x', r: 'https://evil.example/cb', x: 9999999999 })}.bad`, { redirect: 'manual' });
     assert.equal(forged.status, 400, 'never redirects to an address it did not sign');
+  } finally { await s.close(); }
+});
+
+test('with Zoho on and no MCP_USERS tokens, the door stays locked and Zoho sign-in still works', async () => {
+  const s = await setup({ users: '' });
+  try {
+    const noPass = await fetch(`${s.base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(noPass.status, 401, 'no tokens must never mean open access');
+    const oldToken = await fetch(`${s.base}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${STATIC}`, 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(oldToken.status, 401, 'a removed personal token no longer works');
+    const { tokens } = await signIn(s.base);
+    const client = new Client({ name: 'zoho-only', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${s.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${tokens.access_token}` } } }));
+    try {
+      await client.callTool({ name: 'search_knowledge', arguments: { question: 'Leave policy?' } });
+      assert.equal(s.state.searches.at(-1).role, 'leader');
+    } finally { await client.close(); }
   } finally { await s.close(); }
 });

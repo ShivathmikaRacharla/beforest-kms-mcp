@@ -26,7 +26,7 @@ files or credentials. No existing KMS repository or Windmill change is required.
 | PORT | 3100 |
 | HOST | 0.0.0.0 |
 | MCP_ALLOWED_HOSTS | Exact hostname(s) the proxy/private client uses, comma-separated |
-| MCP_USERS | One token per person, `name:level:token,...` (levels oceo, leader, employee); mark as secret. This or MCP_AUTH_TOKENS is required with HOST=0.0.0.0 |
+| MCP_USERS | One token per person, `name:level:token,...` (levels oceo, leader, employee); mark as secret. With HOST=0.0.0.0, this (or MCP_AUTH_TOKENS) is required unless Sign in with Zoho is on; then it may be empty |
 | MCP_AUTH_TOKENS | Legacy shared secret, full access; remove once everyone is in MCP_USERS |
 | ZOHO_CLIENT_ID | Optional: "Sign in with Zoho". Client ID of the Zoho Server-based Application (api-console.zoho.in), redirect URI `https://kms-mcp.ops.beforest.co/oauth/callback` |
 | ZOHO_CLIENT_SECRET | Optional, secret: its Client Secret |
@@ -47,7 +47,7 @@ headers remain rejected; remote server-to-server MCP clients do not need CORS.
 4. Set Ports Exposes to 3100. No public host-port mapping or persistent volume.
    Health check: HTTP GET `/health`, port 3100, expected status 200. This checks
    process liveness, not Windmill credentials or availability.
-5. Set MCP_USERS (or the legacy MCP_AUTH_TOKENS) before deploying: the container exits at startup without one.
+5. Set MCP_USERS (or the legacy MCP_AUTH_TOKENS), or the three Zoho sign-in settings, before deploying: the container exits at startup with neither. Keep an MCP_USERS entry for any automation that calls the KMS, since Zoho sign-in is for people only.
    Every MCP client must send `Authorization: Bearer <secret>`. Verify after deploy:
    a POST to `/mcp` without the header returns 401.
 6. After separate approval, deploy this new resource only. Check health and use

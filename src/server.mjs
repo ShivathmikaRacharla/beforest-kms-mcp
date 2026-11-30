@@ -192,19 +192,21 @@ export async function startServer(config, port = 3100, network = readNetworkConf
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const network = readNetworkConfig();
-    // Container networking can reach the internet through the proxy, so a secret is mandatory there.
-    const auth = readAuthConfig(process.env, { required: network.host === '0.0.0.0' });
+    // Container networking can reach the internet through the proxy, so a lock is mandatory there:
+    // per-person tokens, or "Sign in with Zoho". With Zoho on, MCP_USERS may be empty.
+    const zoho = readZohoConfig();
+    const auth = readAuthConfig(process.env, { required: network.host === '0.0.0.0' && !zoho.enabled });
     const dropbox = readDropboxConfig();
     const processing = readProcessConfig();
     const upload = readUploadConfig();
-    const zoho = readZohoConfig();
     const listener = await startServer(readConfig(), Number(process.env.PORT || 3100), network, auth, dropbox, processing, upload, zoho);
     console.log(dropbox.enabled ? 'list_documents and get_document_link are on.' : 'list_documents and get_document_link are off (Dropbox settings not set).');
     console.log(dropbox.enabled && processing.enabled ? `list_departments and upload_document are on (max ${Math.round(upload.maxBytes / 1048576)} MB).` : 'list_departments and upload_document are off (needs the Dropbox settings and WINDMILL_WEBHOOK_URL / WINDMILL_WEBHOOK_TOKEN).');
     console.log(`MCP listening on ${network.host}:${listener.address().port}; endpoint /mcp`);
-    console.log(auth.enabled ? 'Bearer authentication is enabled on /mcp.' : 'Authentication is not enabled (local-only mode).');
+    console.log(auth.enabled || zoho.enabled ? 'Sign-in is required on /mcp.' : 'Authentication is not enabled (local-only mode).');
     console.log(zoho.enabled ? `Sign in with Zoho is on (${zoho.accountsUrl}, @${zoho.domain} accounts).` : 'Sign in with Zoho is off (ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / KMS_AUTH_SIGNING_KEY not set).');
-    if (auth.enabled) console.log(`Signed-in users loaded: ${auth.users.map(user => `${user.name} (${user.level})`).join(', ')}.`);
+    if (auth.enabled) console.log(`Token users loaded: ${auth.users.map(user => `${user.name} (${user.level})`).join(', ')}.`);
+    else if (zoho.enabled) console.log('No MCP_USERS tokens: people sign in with Zoho only.');
     // Never prints the entry itself: it may contain a token.
     for (const { entry, reason } of auth.skipped ?? []) console.error(`WARNING: ${entry} was skipped and cannot sign in. ${reason}`);
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => listener.close());

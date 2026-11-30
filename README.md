@@ -53,7 +53,7 @@ trims to the limit, and hides the total document count.
 
 `MCP_AUTH_TOKENS` (legacy shared secrets) still works and gives full access under the name
 `shared`; remove it once everyone has their own token. The server refuses to start with
-`HOST=0.0.0.0` unless `MCP_USERS` or `MCP_AUTH_TOKENS` is set. Wrong or missing tokens get
+`HOST=0.0.0.0` unless `MCP_USERS`, `MCP_AUTH_TOKENS` or Sign in with Zoho is set. Wrong or missing tokens get
 401 before the body is parsed. `/health` stays open. Local-only mode (127.0.0.1) without
 tokens stays open for development, with full access.
 
