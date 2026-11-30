@@ -114,3 +114,19 @@ test('waiting line settings are validated', () => {
   assert.throws(() => readConfig({ ...base, KMS_MAX_PARALLEL_SEARCHES: '0' }), /KMS_MAX_PARALLEL_SEARCHES/);
   assert.throws(() => readConfig({ ...base, KMS_SEARCH_QUEUE_WAIT_MS: 'abc' }), /KMS_SEARCH_QUEUE_WAIT_MS/);
 });
+
+test('scores are used for order and logged, but never sent to Claude', async () => {
+  const matches = [{ text: 'Best.', score: 0.91, file_name: 'a.pdf', dropbox_path: '/Approved/a.pdf' }, { text: 'Second.', score: 0.7, file_name: 'b.pdf', dropbox_path: '/Approved/b.pdf' }];
+  const logged = [];
+  const original = console.log;
+  console.log = line => logged.push(line);
+  let result;
+  try { result = await createSearch(config, async () => json({ retrieved: true, matches }))({ question: 'q' }, boss); }
+  finally { console.log = original; }
+  assert.deepEqual(result.matches.map(m => m.text), ['Best.', 'Second.'], 'best match first');
+  assert.ok(result.matches.every(m => !('score' in m)), 'no score in what Claude receives');
+  assert.doesNotMatch(JSON.stringify(result), /0\.91|0\.7/);
+  const entry = JSON.parse(logged.find(line => line.includes('"event":"search"')));
+  assert.equal(entry.top_score, 0.91);
+  assert.equal(entry.lowest_score, 0.7);
+});
