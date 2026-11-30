@@ -30,6 +30,6 @@ try {
   assert.notEqual(result.isError, true, result.content?.[0]?.text);
   const data = result.structuredContent;
   assert.ok(data.matches.length > 0 && data.matches.length <= 3);
-  assert.ok(data.matches.every(m => m.text && m.file_name && m.dropbox_path && typeof m.score === 'number'));
+  assert.ok(data.matches.every(m => m.text && m.file_name && m.dropbox_path && !('score' in m)));
   console.log(JSON.stringify({ passed: true, tool: tools[0].name, duration_ms: Date.now() - started, document_count: data.document_count, matches: data.matches.length, all_have_text_and_sources: true, endpoint: 'loopback only', credentials_printed: false }, null, 2));
 } finally { await client.close(); await new Promise(resolve => listener.close(resolve)); }

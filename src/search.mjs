@@ -117,13 +117,17 @@ export function createSearch(config, fetchImpl = fetch, line = createLine(config
     catch { throw new Error('Knowledge search returned an unexpected response.'); }
     });
     const allowed = data.matches.filter(match => LEVELS.indexOf(passageLevel(match)) <= LEVELS.indexOf(viewer.level));
-    console.log(JSON.stringify({ event: 'search', user: viewer.name, level: viewer.level, returned: Math.min(allowed.length, input.limit), hidden: data.matches.length - allowed.length, v1_kept: data.verification?.kept ?? null, v1_dropped: data.verification?.dropped ?? null, waited_ms: waitedMs, waiting_ahead: waitingAhead }));
+    const sent = allowed.slice(0, input.limit);
+    const scores = sent.map(match => match.score).filter(score => typeof score === 'number');
+    // Scores stay in the log (and in Windmill) for us; they are not sent to Claude, so people never see them.
+    console.log(JSON.stringify({ event: 'search', user: viewer.name, level: viewer.level, returned: sent.length, hidden: data.matches.length - allowed.length, v1_kept: data.verification?.kept ?? null, v1_dropped: data.verification?.dropped ?? null, top_score: scores.length ? Math.max(...scores) : null, lowest_score: scores.length ? Math.min(...scores) : null, waited_ms: waitedMs, waiting_ahead: waitingAhead }));
     return {
       question: input.question, department: input.department ?? null,
       // Total document count is only shown to full access; it says how much exists beyond a person's level.
       retrieved: data.retrieved, document_count: full ? data.document_count ?? null : null,
-      matches: allowed.slice(0, input.limit).map((match) => ({
-        text: match.text, score: match.score ?? null, file_name: match.file_name ?? null,
+      // Best match first (Windmill orders by score); the score itself is not sent.
+      matches: sent.map((match) => ({
+        text: match.text, file_name: match.file_name ?? null,
         dropbox_path: match.dropbox_path ?? null, page_number: match.page_number ?? null, section: match.section ?? null,
       })),
     };
