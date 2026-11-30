@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createLine, createSearch, inputShape, readConfig } from './search.mjs';
 import { readNetworkConfig } from './network.mjs';
 import { readAuthConfig, requireBearer } from './auth.mjs';
+import { createLookup, createZohoAuth, readZohoConfig } from './zoho-auth.mjs';
 import { createDropbox, readDropboxConfig } from './dropbox.mjs';
 import { createLister, listShape } from './list.mjs';
 import { createLinker, linkKey, linkShape, sendDocument } from './link.mjs';
@@ -17,9 +18,12 @@ const PAGE_HEADERS = {
   'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
 };
 
-export function createApp(config, { fetchImpl = fetch, network = readNetworkConfig({}), auth = readAuthConfig({}), dropbox = { enabled: false }, processing = { enabled: false }, upload = readUploadConfig({}), now = Date.now } = {}) {
+export function createApp(config, { fetchImpl = fetch, network = readNetworkConfig({}), auth = readAuthConfig({}), dropbox = { enabled: false }, processing = { enabled: false }, upload = readUploadConfig({}), zoho = { enabled: false }, lookup, now = Date.now } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  // "Sign in with Zoho" (optional, next to the tokens). With it on, /mcp always needs a token or a Zoho pass.
+  const zohoAuth = zoho.enabled ? createZohoAuth(zoho, { lookup: lookup ?? createLookup(config, fetchImpl), fetchImpl, now }) : undefined;
+  if (zohoAuth) auth = { ...auth, enabled: true, signedIn: zohoAuth.signedIn };
   // One waiting line for the whole server, shared by every request.
   const searchLine = createLine(config.maxParallel ?? 2, config.queueWaitMs ?? 20000);
   app.use((req, res, next) => {
@@ -27,11 +31,17 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
     // trust proxy remains disabled: forwarded host headers cannot bypass this check.
     if (!network.allowedHosts.includes(req.hostname.toLowerCase())) return res.status(403).json({ error: 'Request host or origin is not allowed.' });
     // Browsers only call the upload page's own endpoints, and only from that same page.
-    if (req.headers.origin && !(req.path.startsWith('/upload/') && sameOrigin(req))) return res.status(403).json({ error: 'Request host or origin is not allowed.' });
+    // The standard sign-in endpoints are made to be called from other sites (they answer with CORS headers).
+    const signInPath = zohoAuth && (req.path.startsWith('/.well-known/') || ['/register', '/token', '/revoke'].includes(req.path));
+    if (req.headers.origin && !signInPath && !(req.path.startsWith('/upload/') && sameOrigin(req))) return res.status(403).json({ error: 'Request host or origin is not allowed.' });
     next();
   });
   // Authenticate before parsing the body so unauthenticated callers cost nothing.
-  app.use('/mcp', requireBearer(auth));
+  if (zohoAuth) {
+    app.use(zohoAuth.router);
+    app.get('/oauth/callback', zohoAuth.callback);
+  }
+  app.use('/mcp', requireBearer(auth, zohoAuth && { verifyAccessToken: token => zohoAuth.provider.verifyAccessToken(token), resourceMetadataUrl: zohoAuth.resourceMetadataUrl }));
   app.get('/health', (_req, res) => res.json({ status: 'ok', mode: network.host === '0.0.0.0' ? 'container-private' : 'local-only' }));
   // Dropbox tools are on only when the Dropbox settings are present (uploads also need the pipeline start).
   const box = dropbox.enabled ? createDropbox(dropbox, fetchImpl, now) : undefined;
@@ -171,9 +181,9 @@ function baseUrl(req) {
   return local ? `http://${req.headers.host}` : `https://${req.hostname}`;
 }
 
-export async function startServer(config, port = 3100, network = readNetworkConfig({}), auth = readAuthConfig({}), dropbox = { enabled: false }, processing = { enabled: false }, upload = readUploadConfig({})) {
+export async function startServer(config, port = 3100, network = readNetworkConfig({}), auth = readAuthConfig({}), dropbox = { enabled: false }, processing = { enabled: false }, upload = readUploadConfig({}), zoho = { enabled: false }) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port.');
-  const app = createApp(config, { network, auth, dropbox, processing, upload });
+  const app = createApp(config, { network, auth, dropbox, processing, upload, zoho });
   return await new Promise((resolve, reject) => {
     const listener = app.listen(port, network.host, () => resolve(listener));
     listener.once('error', reject);
@@ -187,11 +197,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const dropbox = readDropboxConfig();
     const processing = readProcessConfig();
     const upload = readUploadConfig();
-    const listener = await startServer(readConfig(), Number(process.env.PORT || 3100), network, auth, dropbox, processing, upload);
+    const zoho = readZohoConfig();
+    const listener = await startServer(readConfig(), Number(process.env.PORT || 3100), network, auth, dropbox, processing, upload, zoho);
     console.log(dropbox.enabled ? 'list_documents and get_document_link are on.' : 'list_documents and get_document_link are off (Dropbox settings not set).');
     console.log(dropbox.enabled && processing.enabled ? `list_departments and upload_document are on (max ${Math.round(upload.maxBytes / 1048576)} MB).` : 'list_departments and upload_document are off (needs the Dropbox settings and WINDMILL_WEBHOOK_URL / WINDMILL_WEBHOOK_TOKEN).');
     console.log(`MCP listening on ${network.host}:${listener.address().port}; endpoint /mcp`);
     console.log(auth.enabled ? 'Bearer authentication is enabled on /mcp.' : 'Authentication is not enabled (local-only mode).');
+    console.log(zoho.enabled ? `Sign in with Zoho is on (${zoho.accountsUrl}, @${zoho.domain} accounts).` : 'Sign in with Zoho is off (ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / KMS_AUTH_SIGNING_KEY not set).');
     if (auth.enabled) console.log(`Signed-in users loaded: ${auth.users.map(user => `${user.name} (${user.level})`).join(', ')}.`);
     // Never prints the entry itself: it may contain a token.
     for (const { entry, reason } of auth.skipped ?? []) console.error(`WARNING: ${entry} was skipped and cannot sign in. ${reason}`);

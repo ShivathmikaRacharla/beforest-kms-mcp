@@ -28,6 +28,16 @@ files or credentials. No existing KMS repository or Windmill change is required.
 | MCP_ALLOWED_HOSTS | Exact hostname(s) the proxy/private client uses, comma-separated |
 | MCP_USERS | One token per person, `name:level:token,...` (levels oceo, leader, employee); mark as secret. This or MCP_AUTH_TOKENS is required with HOST=0.0.0.0 |
 | MCP_AUTH_TOKENS | Legacy shared secret, full access; remove once everyone is in MCP_USERS |
+| ZOHO_CLIENT_ID | Optional: "Sign in with Zoho". Client ID of the Zoho Server-based Application (api-console.zoho.in), redirect URI `https://kms-mcp.ops.beforest.co/oauth/callback` |
+| ZOHO_CLIENT_SECRET | Optional, secret: its Client Secret |
+| KMS_AUTH_SIGNING_KEY | Optional, secret: 32+ random characters that sign the sign-in passes. Changing it signs everyone out |
+| KMS_PUBLIC_URL | Optional, default `https://kms-mcp.ops.beforest.co` |
+| ZOHO_ACCOUNTS_URL | Optional, default `https://accounts.zoho.in` |
+| KMS_EMAIL_DOMAIN | Optional, default `beforest.co`: only these Zoho accounts can sign in |
+
+Sign in with Zoho turns on only when ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET and KMS_AUTH_SIGNING_KEY are all set,
+and works next to MCP_USERS tokens. The person's level comes from the kms_people table (Windmill
+f/kms/kms_level_sync, daily from Zoho People) through the Windmill script f/kms/kms_person_lookup.
 
 MCP_ALLOWED_HOSTS entries have no scheme, port or path. Localhost and 127.0.0.1
 are always permitted for internal health checks. The proxy must preserve an

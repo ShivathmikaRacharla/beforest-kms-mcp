@@ -52,13 +52,27 @@ export function readAuthConfig(env = process.env, { required = false } = {}) {
 // Local-only development without tokens runs as full access.
 const LOCAL = Object.freeze({ name: 'local', level: 'oceo' });
 
-export function requireBearer(auth) {
-  return (req, res, next) => {
+// zoho (optional): { verifyAccessToken, resourceMetadataUrl } from zoho-auth.mjs. A pass from "Sign in with Zoho"
+// is accepted next to the per-person tokens; the 401 then tells Claude where to start the Zoho sign-in.
+export function requireBearer(auth, zoho) {
+  const challenge = `Bearer realm="beforest-knowledge"${zoho ? `, resource_metadata="${zoho.resourceMetadataUrl}"` : ''}`;
+  return async (req, res, next) => {
     if (!auth.enabled) { req.kmsUser = LOCAL; return next(); }
     const match = /^Bearer (\S+)$/i.exec(req.headers.authorization || '');
     const presented = match && digest(match[1]);
     const user = presented && auth.users.find(candidate => timingSafeEqual(candidate.digest, presented));
     if (user) { req.kmsUser = { name: user.name, level: user.level }; return next(); }
-    res.status(401).set('WWW-Authenticate', 'Bearer realm="beforest-knowledge"').json({ error: 'Missing or invalid bearer token.' });
+    if (match && zoho) {
+      try {
+        const info = await zoho.verifyAccessToken(match[1]);
+        if (LEVELS.includes(info.extra?.level)) { req.kmsUser = { name: info.extra.email, level: info.extra.level }; return next(); }
+      } catch { /* not a valid pass either */ }
+    }
+    res.status(401).set('WWW-Authenticate', challenge).json({ error: 'Missing or invalid bearer token.' });
   };
+}
+
+// The level a person has right now: from MCP_USERS, or from a recent "Sign in with Zoho".
+export function currentLevel(auth, name) {
+  return auth.users.find(user => user.name === name)?.level ?? auth.signedIn?.level(name);
 }
