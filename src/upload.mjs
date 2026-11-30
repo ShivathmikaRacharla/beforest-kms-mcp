@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { LEVELS } from './auth.mjs';
+import { LEVELS, currentLevel } from './auth.mjs';
 import { ROOT } from './kms-folders.mjs';
 import { FOLDER_BY_LEVEL, departmentList, matchDepartment } from './departments.mjs';
 
@@ -145,7 +145,7 @@ export function createUploader(config, { key, dropbox, startProcess, auth, now =
   // The person must still have a key at exactly the same level; a changed level means a new link.
   function owner(payload) {
     if (!auth.enabled) return { name: 'local', level: payload.l };
-    const user = auth.users.find(candidate => candidate.name === payload.k && candidate.level === payload.l);
+    const user = currentLevel(auth, payload.k) === payload.l ? { name: payload.k, level: payload.l } : undefined;
     if (!user) throw new UploadError(403, 'This upload link is no longer valid. Ask Claude for a new one.');
     return { name: user.name, level: user.level };
   }

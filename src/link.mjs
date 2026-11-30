@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
-import { LEVELS } from './auth.mjs';
+import { LEVELS, currentLevel } from './auth.mjs';
 import { ROOT } from './kms-folders.mjs';
 import { passageLevel } from './search.mjs';
 import { CSV_MAX_BYTES, CSV_PAGE_CSP, decodeCsv, parseCsv, renderCsvPage } from './csv-view.mjs';
@@ -81,7 +81,8 @@ export function createLinker(lister, key, now = Date.now) {
     try { data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch { throw Object.assign(new Error(EXPIRED), { status: 404 }); }
     if (data?.v !== 1 || typeof data.p !== 'string' || data.e * 1000 <= now()) throw Object.assign(new Error(EXPIRED), { status: 410 });
     const level = passageLevel({ dropbox_path: `${ROOT}${data.p}` });
-    const stillAllowed = !auth.enabled || auth.users.some(user => user.name === data.u && LEVELS.indexOf(level) <= LEVELS.indexOf(user.level));
+    const userLevel = currentLevel(auth, data.u);
+    const stillAllowed = !auth.enabled || (userLevel !== undefined && LEVELS.indexOf(level) <= LEVELS.indexOf(userLevel));
     if (!stillAllowed) throw Object.assign(new Error(EXPIRED), { status: 403 });
     return { path: data.p, user: data.u };
   }
