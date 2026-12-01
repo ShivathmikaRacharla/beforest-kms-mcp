@@ -12,6 +12,7 @@ import { createLinker, linkKey, linkShape, sendDocument } from './link.mjs';
 import { createProcess, readProcessConfig } from './process.mjs';
 import { createUploader, departmentsFor, readUploadConfig, uploadKey, uploadShape } from './upload.mjs';
 import { FONT_ORIGIN, PAGE_HTML, PAGE_JS } from './upload-page.mjs';
+import { createUploadStatus } from './upload-status.mjs';
 
 const PAGE_HEADERS = {
   'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src ${FONT_ORIGIN}; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -51,6 +52,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
   const uploader = box && processing.enabled
     ? createUploader(upload, { key: uploadKey(dropbox), dropbox: box, startProcess: createProcess(processing, fetchImpl), auth, now })
     : undefined;
+  const uploadStatus = uploader && createUploadStatus(config, fetchImpl);
   if (uploader) {
     const fail = (res, error) => res.status(error.status || 502).set('Cache-Control', 'no-store').json({ error: error.message });
     app.get('/upload', (_req, res) => res.set(PAGE_HEADERS).type('html').send(PAGE_HTML));
@@ -60,15 +62,18 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
     });
     app.post('/upload/file',
       // Check the link before reading up to 150 MB.
-      (req, res, next) => { try { uploader.admit(req.get('x-upload-token')); next(); } catch (error) { fail(res, error); } },
+      (req, res, next) => { try { req.uploadCaller = uploader.admit(req.get('x-upload-token')).caller; next(); } catch (error) { fail(res, error); } },
       express.raw({ type: () => true, limit: upload.maxBytes }),
       async (req, res) => {
         try {
           let name;
           try { name = decodeURIComponent(req.get('x-file-name') || ''); } catch { name = ''; }
           const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-          res.set('Cache-Control', 'no-store').json(await uploader.upload(req.get('x-upload-token'), name, body));
+          const result = await uploader.upload(req.get('x-upload-token'), name, body);
+          res.set('Cache-Control', 'no-store').json(result);
           lister?.refresh();
+          // After the answer is sent: note who uploaded it, for get_upload_status. Never affects the upload.
+          void uploadStatus.record(req.uploadCaller, result);
         } catch (error) { fail(res, error); }
       });
   }
@@ -132,9 +137,22 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
           return { isError: true, content: [{ type: 'text', text: error.message }] };
         }
       });
+      server.registerTool('get_upload_status', {
+        title: 'Check my uploads',
+        description: 'Use when someone asks whether the document they uploaded is indexed, ready, searchable, or what happened to their upload. Returns only this person\'s own very recent uploads (last 24 hours, newest 5, made through the upload page), each with status: queued, indexing, ready (searchable now), failed, or not_started, plus a short detail. Never shows other people\'s uploads. Reply in plain words, e.g. "HR-Policy.pdf (Team / HR) is ready to search". If the list is empty, say no uploads were found from them in the last 24 hours.',
+        inputSchema: {},
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      }, async () => {
+        try {
+          const result = await uploadStatus.mine(req.kmsUser);
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+        } catch (error) {
+          return { isError: true, content: [{ type: 'text', text: error.message }] };
+        }
+      });
       server.registerTool('upload_document', {
         title: 'Upload a document to the Beforest knowledge base',
-        description: 'Call only after the person has chosen a department from list_departments. Returns a private upload page link for their own level and that department. Claude cannot pass the file itself, so send the person the upload_link: they open it, choose the file (PDF, Word, PowerPoint, Excel, CSV, TXT or MD, up to 150 MB) and press Upload. The page shows the result: file name, folder, Dropbox destination and whether indexing started. The level cannot be changed. The link works once and stops after 4 hours. Send it only to the person who asked.',
+        description: 'Call only after the person has chosen a department from list_departments. Returns a private upload page link for their own level and that department. Claude cannot pass the file itself, so send the person the upload_link: they open it, choose the file (PDF, Word, PowerPoint, Excel, CSV, TXT or MD, up to 150 MB) and press Upload. The page shows the result: file name, folder, Dropbox destination and whether indexing started. Indexing takes about 2-5 minutes; afterwards the person can check it with get_upload_status. The level cannot be changed. The link works once and stops after 4 hours. Send it only to the person who asked.',
         inputSchema: uploadShape,
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       }, async (input) => {

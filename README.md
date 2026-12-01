@@ -119,6 +119,16 @@ set. Upload links are signed with a key derived from `DROPBOX_APP_SECRET`. Each 
 start is logged (`event: upload_link`, `upload`). If indexing cannot start, the file stays saved and the log
 has its Dropbox file id so it can be started again.
 
+## Checking an upload (`get_upload_status`)
+
+After each upload has answered, the server notes it in Windmill (`f/kms/kms_upload_record` writes one row to
+the Postgres table `kms_uploads`: who, file, folder, Dropbox path, indexing job). This never affects the
+upload: it runs afterwards and a failure is only logged (`event: upload_record_failed`).
+`get_upload_status` (no input) runs `f/kms/kms_my_uploads` for the signed-in person only and returns their
+uploads from the last 24 hours (newest 5) with the indexing state: `queued`, `indexing` (step X of 5),
+`ready` (flow finished with status READY), `failed` (with the step) or `not_started`. Nobody sees other
+people's uploads. Uploads made before this feature are not tracked.
+
 ## Tests
 
 `npm.cmd test` uses fake backend responses: no live secrets or external calls.
