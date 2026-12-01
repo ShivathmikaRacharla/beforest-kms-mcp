@@ -4,8 +4,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { readAuthConfig } from '../src/auth.mjs';
-import { readZohoConfig } from '../src/zoho-auth.mjs';
+import { currentLevel, readAuthConfig } from '../src/auth.mjs';
+import { createZohoAuth, readZohoConfig } from '../src/zoho-auth.mjs';
 import { readNetworkConfig } from '../src/network.mjs';
 import { createApp } from '../src/server.mjs';
 
@@ -153,5 +153,21 @@ test('with Zoho on and no MCP_USERS tokens, the door stays locked and Zoho sign-
       await client.callTool({ name: 'search_knowledge', arguments: { question: 'Leave policy?' } });
       assert.equal(s.state.searches.at(-1).role, 'leader');
     } finally { await client.close(); }
+  } finally { await s.close(); }
+});
+
+test('after a restart, using an existing Zoho pass restores the level that upload and document links check', async () => {
+  const s = await setup();
+  try {
+    const { tokens } = await signIn(s.base);
+    // A fresh server (empty memory) with the same settings, as after a redeploy.
+    const zoho = readZohoConfig({ ZOHO_CLIENT_ID: ZOHO_ID, ZOHO_CLIENT_SECRET: 'zoho-secret', KMS_AUTH_SIGNING_KEY: 's'.repeat(40), KMS_PUBLIC_URL: s.base });
+    const restarted = createZohoAuth(zoho, { lookup: async () => null });
+    const auth = { enabled: true, users: [], signedIn: restarted.signedIn };
+    assert.equal(currentLevel(auth, 'asha@beforest.co'), undefined, 'memory is empty after the restart');
+    await restarted.provider.verifyAccessToken(tokens.access_token);
+    assert.equal(currentLevel(auth, 'asha@beforest.co'), 'leader', 'the pass restores the level');
+    await assert.rejects(restarted.provider.verifyAccessToken(tokens.access_token.replace(/.$/, c => (c === 'A' ? 'B' : 'A'))));
+    assert.equal(currentLevel(auth, 'someone@beforest.co'), undefined, 'a bad pass notes nobody');
   } finally { await s.close(); }
 });

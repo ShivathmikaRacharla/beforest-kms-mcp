@@ -168,6 +168,9 @@ export function createZohoAuth(config, { lookup, signedIn = createSignedIn(), fe
     async verifyAccessToken(token) {
       const data = open('access', token);
       if (!data) throw new InvalidTokenError('Invalid or expired pass.');
+      // The pass carries the level, so note it on every use: after a restart the memory is empty and
+      // upload and document links would otherwise be refused until the next sign-in or renewal.
+      signedIn.remember(data.m, data.l, data.x);
       return { token, clientId: data.c, scopes: [], expiresAt: data.x, extra: { email: data.m, name: data.n, level: data.l } };
     },
   };
