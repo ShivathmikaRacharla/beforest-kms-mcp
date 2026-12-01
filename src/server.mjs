@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createLine, createSearch, inputShape, readConfig } from './search.mjs';
 import { readNetworkConfig } from './network.mjs';
-import { readAuthConfig, requireBearer } from './auth.mjs';
+import { currentLevel, readAuthConfig, requireBearer } from './auth.mjs';
 import { createLookup, createZohoAuth, readZohoConfig } from './zoho-auth.mjs';
 import { createDropbox, readDropboxConfig } from './dropbox.mjs';
 import { createLister, listShape } from './list.mjs';
@@ -53,16 +53,19 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
     ? createUploader(upload, { key: uploadKey(dropbox), dropbox: box, startProcess: createProcess(processing, fetchImpl), auth, now })
     : undefined;
   const uploadStatus = uploader && createUploadStatus(config, fetchImpl);
+  // A Zoho-signed-in person the server forgot (restart) is confirmed from the employee list before the link check.
+  const confirm = async name => { if (zohoAuth && name && currentLevel(auth, name) === undefined) await zohoAuth.restore(name); };
   if (uploader) {
     const fail = (res, error) => res.status(error.status || 502).set('Cache-Control', 'no-store').json({ error: error.message });
     app.get('/upload', (_req, res) => res.set(PAGE_HEADERS).type('html').send(PAGE_HTML));
     app.get('/upload/app.js', (_req, res) => res.set(PAGE_HEADERS).type('js').send(PAGE_JS));
-    app.get('/upload/check', (req, res) => {
+    app.get('/upload/check', async (req, res) => {
+      await confirm(uploader.who(req.get('x-upload-token')));
       try { res.set('Cache-Control', 'no-store').json(uploader.check(req.get('x-upload-token'))); } catch (error) { fail(res, error); }
     });
     app.post('/upload/file',
       // Check the link before reading up to 150 MB.
-      (req, res, next) => { try { req.uploadCaller = uploader.admit(req.get('x-upload-token')).caller; next(); } catch (error) { fail(res, error); } },
+      async (req, res, next) => { await confirm(uploader.who(req.get('x-upload-token'))); try { req.uploadCaller = uploader.admit(req.get('x-upload-token')).caller; next(); } catch (error) { fail(res, error); } },
       express.raw({ type: () => true, limit: upload.maxBytes }),
       async (req, res) => {
         try {
@@ -81,6 +84,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
     // View or download links from get_document_link. The signed token is the only credential.
     app.get('/doc/:token', async (req, res) => {
       try {
+        await confirm(linker.who(req.params.token));
         const doc = linker.open(req.params.token, auth);
         const download = req.query.download === '1';
         await sendDocument(res, box, doc, download);

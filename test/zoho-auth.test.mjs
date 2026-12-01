@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { currentLevel, readAuthConfig } from '../src/auth.mjs';
 import { createZohoAuth, readZohoConfig } from '../src/zoho-auth.mjs';
 import { readNetworkConfig } from '../src/network.mjs';
+import { readProcessConfig } from '../src/process.mjs';
 import { createApp } from '../src/server.mjs';
 
 const ZOHO_ID = 'zoho-client-id';
@@ -17,23 +18,26 @@ const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const idToken = claims => `${b64({ alg: 'RS256' })}.${b64(claims)}.sig`;
 const freePort = () => new Promise(resolve => { const s = createServer().listen(0, () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
-async function setup({ people = { 'asha@beforest.co': { name: 'Asha', level: 'leader' } }, zohoEmail = 'asha@beforest.co', users = `seshu:employee:${STATIC}` } = {}) {
+async function setup({ people = { 'asha@beforest.co': { name: 'Asha', level: 'leader' } }, zohoEmail = 'asha@beforest.co', users = `seshu:employee:${STATIC}`, uploads = false } = {}) {
   const port = await freePort();
   const base = `http://localhost:${port}`;
   const zoho = readZohoConfig({ ZOHO_CLIENT_ID: ZOHO_ID, ZOHO_CLIENT_SECRET: 'zoho-secret', KMS_AUTH_SIGNING_KEY: 's'.repeat(40), KMS_PUBLIC_URL: base });
-  const state = { people, zohoEmail, searches: [] };
+  const state = { people, zohoEmail, searches: [], lookups: 0 };
   const fetchImpl = async (url, options) => {
     if (String(url).startsWith('https://accounts.zoho.in/oauth/v2/token')) {
       return json({ id_token: idToken({ email: state.zohoEmail, aud: ZOHO_ID, exp: Math.floor(Date.now() / 1000) + 600 }) });
     }
+    if (String(url).endsWith('/oauth2/token')) return json({ access_token: 'a', expires_in: 14400 });
+    if (String(url).endsWith('/files/list_folder')) return json({ has_more: false, entries: [] });
     if (String(url).includes('/jobs/run_wait_result/')) {
       state.searches.push(JSON.parse(options.body));
       return json({ retrieved: true, matches: [{ text: 'Team passage.', score: 0.9, file_name: 't.pdf', dropbox_path: '/Apps/KMS-Documents (1)/Team/HR/t.pdf', min_role: 'employee' }] });
     }
     throw new Error(`unexpected fetch ${url}`);
   };
-  const lookup = async email => state.people[email] ?? null;
-  const app = createApp(config, { fetchImpl, zoho, lookup, auth: readAuthConfig({ MCP_USERS: users }), network: readNetworkConfig({}) });
+  const lookup = async email => { state.lookups++; if (state.lookupDown) throw new Error('down'); return state.people[email] ?? null; };
+  const app = createApp(config, { fetchImpl, zoho, lookup, auth: readAuthConfig({ MCP_USERS: users }), network: readNetworkConfig({}),
+    ...(uploads ? { dropbox: { enabled: true, appKey: 'k', appSecret: 's', refreshToken: 'r', timeoutMs: 1000 }, processing: readProcessConfig({ WINDMILL_WEBHOOK_URL: 'https://windmill.example/api/w/test/jobs/run/f/f/kms/process_approved_document_pipeline', WINDMILL_WEBHOOK_TOKEN: 'x' }) } : {}) });
   const listener = await new Promise(resolve => { const s = app.listen(port, '127.0.0.1', () => resolve(s)); });
   return { base, state, close: () => new Promise(resolve => listener.close(resolve)) };
 }
@@ -170,4 +174,41 @@ test('after a restart, using an existing Zoho pass restores the level that uploa
     await assert.rejects(restarted.provider.verifyAccessToken(tokens.access_token.replace(/.$/, c => (c === 'A' ? 'B' : 'A'))));
     assert.equal(currentLevel(auth, 'someone@beforest.co'), undefined, 'a bad pass notes nobody');
   } finally { await s.close(); }
+});
+
+test('an upload link taken before a restart still opens after it (checked against the employee list)', async () => {
+  const people = { 'asha@beforest.co': { name: 'Asha', level: 'leader' } };
+  const before = await setup({ people, uploads: true });
+  let token;
+  try {
+    const { tokens } = await signIn(before.base);
+    const client = new Client({ name: 'zoho-upload', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${before.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${tokens.access_token}` } } }));
+    try { token = (await client.callTool({ name: 'upload_document', arguments: { department: 'HR' } })).structuredContent.upload_link.split('#')[1]; }
+    finally { await client.close(); }
+  } finally { await before.close(); }
+
+  // Restarted server: empty memory, same keys. Nobody has used Claude since.
+  const after = await setup({ people, uploads: true });
+  try {
+    const check = () => fetch(`${after.base}/upload/check`, { headers: { 'X-Upload-Token': token } });
+    const ok = await check();
+    assert.equal(ok.status, 200, 'the link works after the restart');
+    assert.equal((await ok.json()).folder, 'Leadership / HR');
+    assert.equal(after.state.lookups, 1, 'one look at the employee list');
+    assert.equal((await check()).status, 200);
+    assert.equal(after.state.lookups, 1, 'then remembered, no more lookups');
+    const forged = await fetch(`${after.base}/upload/check`, { headers: { 'X-Upload-Token': token.replace(/.$/, c => (c === 'A' ? 'B' : 'A')) } });
+    assert.equal(forged.status, 403);
+    assert.equal(after.state.lookups, 1, 'a forged link never triggers a lookup');
+  } finally { await after.close(); }
+
+  // Restarted again, and the person has left: refused. Employee list unreachable: refused, never let in.
+  const left = await setup({ people: {}, uploads: true });
+  try { assert.equal((await fetch(`${left.base}/upload/check`, { headers: { 'X-Upload-Token': token } })).status, 403); }
+  finally { await left.close(); }
+  const down = await setup({ people, uploads: true });
+  down.state.lookupDown = true;
+  try { assert.equal((await fetch(`${down.base}/upload/check`, { headers: { 'X-Upload-Token': token } })).status, 403); }
+  finally { await down.close(); }
 });

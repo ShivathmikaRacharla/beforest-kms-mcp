@@ -217,5 +217,16 @@ export function createZohoAuth(config, { lookup, signedIn = createSignedIn(), fe
     provider, issuerUrl: config.publicUrl, resourceServerUrl: resourceUrl, resourceName: 'Beforest knowledge base', scopesSupported: [],
     authorizationOptions: { rateLimit: false }, tokenOptions: { rateLimit: false }, clientRegistrationOptions: { rateLimit: false },
   });
-  return { router, callback, provider, signedIn, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceUrl) };
+  // After a restart the memory is empty. Before refusing a link, ask the employee list (kms_people) once:
+  // an active person gets their current level noted again; anyone else stays refused.
+  async function restore(email) {
+    if (!email || signedIn.level(email) !== undefined) return;
+    let person;
+    try { person = await lookup(email); } catch { return; }
+    if (!person) return;
+    signedIn.remember(email, person.level, Math.floor(now() / 1000) + ACCESS_SECONDS);
+    console.log(JSON.stringify({ event: 'level_restored', user: email, level: person.level }));
+  }
+
+  return { router, callback, provider, signedIn, restore, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceUrl) };
 }
