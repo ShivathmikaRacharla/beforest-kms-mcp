@@ -41,7 +41,7 @@ export function readAuthConfig(env = process.env, { required = false } = {}) {
   if (entries.length > 0 && users.length === 0) {
     throw new Error(`No valid token entries, so the server will not start: ${skipped.map(({ entry, reason }) => `${entry}: ${reason}`).join(' ')}`);
   }
-  if (required && users.length === 0) throw new Error('Set MCP_USERS (or MCP_AUTH_TOKENS) before enabling container networking.');
+  if (required && users.length === 0) throw new Error('Set MCP_USERS (or MCP_AUTH_TOKENS), or turn on Sign in with Zoho, before enabling container networking.');
   return {
     enabled: users.length > 0,
     users: users.map(({ name, level, token }) => ({ name, level, digest: digest(token) })),
