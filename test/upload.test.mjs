@@ -43,8 +43,8 @@ test('files: the real type is checked, names are kept, sizes are limited', () =>
   assert.throws(() => safeFileName('no-extension'));
 });
 
-async function startApp({ pipeline = async () => Response.json('job-123'), conflicts = 0, processing = true, existing = [] } = {}) {
-  const calls = { uploads: [], pipeline: [] };
+async function startApp({ pipeline = async () => Response.json('job-123'), conflicts = 0, processing = true, existing = [], recordFails = false, mine = [] } = {}) {
+  const calls = { uploads: [], pipeline: [], records: [], mine: [] };
   let taken = conflicts;
   const fetchImpl = async (url, options) => {
     if (url.endsWith('/oauth2/token')) return Response.json({ access_token: 'a', expires_in: 14400 });
@@ -57,6 +57,15 @@ async function startApp({ pipeline = async () => Response.json('job-123'), confl
       calls.uploads.push(arg);
       if (taken-- > 0) return Response.json({ error_summary: 'path/conflict/file/..' }, { status: 409 });
       return Response.json({ id: 'id:NewFile123', rev: '0123456789abcdef', name: arg.path.split('/').pop() });
+    }
+    if (url === 'https://w.example/api/w/t/jobs/run/p/f/kms/kms_upload_record') {
+      calls.records.push(JSON.parse(options.body));
+      return recordFails ? new Response('down', { status: 503 }) : Response.json('rec-1');
+    }
+    if (url === 'https://w.example/api/w/t/jobs/run_wait_result/p/f/kms/kms_my_uploads') {
+      const { uploader } = JSON.parse(options.body);
+      calls.mine.push(uploader);
+      return Response.json({ uploads: mine.filter(u => u.uploader === uploader).map(({ uploader: _, ...u }) => u) });
     }
     if (url === PIPELINE) { calls.pipeline.push({ body: JSON.parse(options.body), auth: options.headers.Authorization }); return pipeline(); }
     return new Response('unexpected', { status: 500 });
@@ -184,5 +193,48 @@ test('upload tools stay off until the pipeline start is configured', async () =>
     const names = await mcp(LEADER, async client => (await client.listTools()).tools.map(tool => tool.name));
     assert.ok(!names.includes('upload_document') && !names.includes('list_departments'));
     assert.ok(names.includes('get_document_link'));
+  } finally { server.close(); }
+});
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+
+test('each upload is noted for its uploader, after the upload has answered', async () => {
+  const { server, calls, mcp, send } = await startApp();
+  try {
+    const link = await mcp(LEADER, client => client.callTool({ name: 'upload_document', arguments: { department: 'HR' } }).then(r => r.structuredContent));
+    assert.equal((await send(link.upload_link, 'Leave Policy.pdf', PDF)).status, 200);
+    await settle();
+    assert.deepEqual(calls.records, [{ uploader: 'asha', file_name: 'Leave Policy.pdf', folder: 'Leadership / HR', dropbox_path: '/Apps/KMS-Documents (1)/Leadership/HR/Leave Policy.pdf', job_id: 'job-123' }]);
+  } finally { server.close(); }
+});
+
+test('if noting the upload fails, the upload still succeeds exactly as before', async () => {
+  const { server, calls, mcp, send } = await startApp({ recordFails: true });
+  try {
+    const link = await mcp(TEAM, client => client.callTool({ name: 'upload_document', arguments: { department: 'HR' } }).then(r => r.structuredContent));
+    const response = await send(link.upload_link, 'Notes.pdf', PDF);
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.saved, true);
+    assert.equal(result.indexing, 'started');
+    await settle();
+    assert.equal(calls.records.length, 1);
+  } finally { server.close(); }
+});
+
+test('get_upload_status shows only the asking person\'s own uploads', async () => {
+  const mine = [
+    { uploader: 'ravi', file_name: 'Ravi.pdf', folder: 'Team / HR', uploaded_at: '2026-12-01T06:00:00Z', status: 'ready', detail: 'Indexed.' },
+    { uploader: 'asha', file_name: 'Asha-secret.pdf', folder: 'Leadership / HR', uploaded_at: '2026-12-01T06:00:00Z', status: 'indexing', detail: 'Step 2 of 5.' },
+  ];
+  const { server, calls, mcp } = await startApp({ mine });
+  try {
+    const result = await mcp(TEAM, async client => {
+      assert.ok((await client.listTools()).tools.some(tool => tool.name === 'get_upload_status'));
+      return (await client.callTool({ name: 'get_upload_status', arguments: {} })).structuredContent;
+    });
+    assert.deepEqual(calls.mine, ['ravi'], 'asks only for the signed-in person');
+    assert.deepEqual(result.uploads.map(u => [u.file_name, u.status]), [['Ravi.pdf', 'ready']]);
+    assert.ok(!JSON.stringify(result).includes('Asha'));
   } finally { server.close(); }
 });
