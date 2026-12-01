@@ -70,8 +70,8 @@ export function createLinker(lister, key, now = Date.now) {
     };
   }
 
-  // Checks a link from the browser. The person who asked must still have a key that allows the document.
-  function open(token, auth) {
+  // Signature and expiry only. The person is checked in open().
+  function read(token) {
     if (typeof token !== 'string' || token.length > 3000) throw Object.assign(new Error(EXPIRED), { status: 404 });
     const [body, mac, ...rest] = token.split('.');
     const expected = Buffer.from(sign(body || ''));
@@ -80,6 +80,15 @@ export function createLinker(lister, key, now = Date.now) {
     let data;
     try { data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch { throw Object.assign(new Error(EXPIRED), { status: 404 }); }
     if (data?.v !== 1 || typeof data.p !== 'string' || data.e * 1000 <= now()) throw Object.assign(new Error(EXPIRED), { status: 410 });
+    return data;
+  }
+
+  // Who a genuine, unexpired link belongs to (undefined otherwise), so the server can confirm them first.
+  function who(token) { try { return read(token).u; } catch { return undefined; } }
+
+  // Checks a link from the browser. The person who asked must still have a key that allows the document.
+  function open(token, auth) {
+    const data = read(token);
     const level = passageLevel({ dropbox_path: `${ROOT}${data.p}` });
     const userLevel = currentLevel(auth, data.u);
     const stillAllowed = !auth.enabled || (userLevel !== undefined && LEVELS.indexOf(level) <= LEVELS.indexOf(userLevel));
@@ -87,7 +96,7 @@ export function createLinker(lister, key, now = Date.now) {
     return { path: data.p, user: data.u };
   }
 
-  return { make, open };
+  return { make, open, who };
 }
 
 const safeName = name => name.replace(/[^\x20-\x7e]|["\\]/g, '_');

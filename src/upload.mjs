@@ -211,5 +211,8 @@ export function createUploader(config, { key, dropbox, startProcess, auth, now =
     }
   }
 
-  return { make, check, admit, upload };
+  // Who a genuine, unexpired link belongs to (undefined otherwise), so the server can confirm them first.
+  function who(token) { try { return read(token).k; } catch { return undefined; } }
+
+  return { make, check, admit, upload, who };
 }
