@@ -89,7 +89,7 @@ test('over MCP and the browser: view opens inline, download saves, wrong level i
   try {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['get_document_link', 'list_documents', 'search_knowledge']);
+    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['get_document_link', 'list_documents', 'report_problem', 'search_knowledge']);
     const ok = (await client.callTool({ name: 'get_document_link', arguments: { file_name: name(TEAM) } })).structuredContent;
     const refused = await client.callTool({ name: 'get_document_link', arguments: { file_name: name(LEAD) } });
     assert.equal(refused.isError, true);

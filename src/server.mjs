@@ -13,6 +13,7 @@ import { createProcess, readProcessConfig } from './process.mjs';
 import { createUploader, departmentsFor, readUploadConfig, uploadKey, uploadShape } from './upload.mjs';
 import { FONT_ORIGIN, PAGE_HTML, PAGE_JS } from './upload-page.mjs';
 import { createUploadStatus } from './upload-status.mjs';
+import { createReporter, reportShape } from './problem-report.mjs';
 
 const PAGE_HEADERS = {
   'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src ${FONT_ORIGIN}; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -26,6 +27,8 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
   const zohoAuth = zoho.enabled ? createZohoAuth(zoho, { lookup: lookup ?? createLookup(config, fetchImpl), fetchImpl, now }) : undefined;
   if (zohoAuth) auth = { ...auth, enabled: true, signedIn: zohoAuth.signedIn };
   // One waiting line for the whole server, shared by every request.
+  // Problem reports, and each person's last searches (memory only, 1 hour) for the report's cross-check.
+  const reporter = createReporter(config, fetchImpl, now);
   const searchLine = createLine(config.maxParallel ?? 2, config.queueWaitMs ?? 20000);
   app.use((req, res, next) => {
     // Host checks are not authentication; requireBearer and signed links are.
@@ -107,6 +110,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
     }, async (input) => {
       try {
         const result = await search(input, req.kmsUser);
+        reporter.remember(req.kmsUser, input.question, result.matches);
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
       } catch (error) {
         return { isError: true, content: [{ type: 'text', text: error.message }] };
@@ -183,6 +187,19 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
         }
       });
     }
+    server.registerTool('report_problem', {
+      title: 'Report a problem with the KMS',
+      description: 'Use ONLY when the person says something from the KMS is wrong (an answer, a document, a link, an upload) or asks to report a problem or bug. Never use it on your own initiative. If the person asks to report, file it straight away. If they only say something is wrong, ask one yes/no question, "Shall I report this to the BI team?", and file it if they say yes. Fill EVERY field yourself from the conversation: what_is_wrong (their complaint in short), question (what they asked), answer (the answer you gave), sources (the documents you used) and tool. Never ask the person to type, copy or confirm any field. Who reported it and the time are added by the server. Afterwards tell them the message returned, e.g. "Thanks, reported as #12. The BI team will look at it."',
+      inputSchema: reportShape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    }, async (input) => {
+      try {
+        const result = await reporter.report(input, req.kmsUser);
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: error.message }] };
+      }
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => { void transport.close().catch(() => {}); void server.close().catch(() => {}); });
     try { await server.connect(transport); await transport.handleRequest(req, res, req.body); }
