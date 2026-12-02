@@ -13,6 +13,7 @@ import { createProcess, readProcessConfig } from './process.mjs';
 import { createUploader, departmentsFor, readUploadConfig, uploadKey, uploadShape } from './upload.mjs';
 import { FONT_ORIGIN, PAGE_HTML, PAGE_JS } from './upload-page.mjs';
 import { createUploadStatus } from './upload-status.mjs';
+import { createOutage } from './outage.mjs';
 
 const PAGE_HEADERS = {
   'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src ${FONT_ORIGIN}; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -21,6 +22,8 @@ const PAGE_HEADERS = {
 
 export function createApp(config, { fetchImpl = fetch, network = readNetworkConfig({}), auth = readAuthConfig({}), dropbox = { enabled: false }, processing = { enabled: false }, upload = readUploadConfig({}), zoho = { enabled: false }, lookup, now = Date.now } = {}) {
   const app = express();
+  // A service behind the KMS down -> one clear message to people + an email to the BI team.
+  const outage = createOutage(config, fetchImpl, now);
   app.disable('x-powered-by');
   // "Sign in with Zoho" (optional, next to the tokens). With it on, /mcp always needs a token or a Zoho pass.
   const zohoAuth = zoho.enabled ? createZohoAuth(zoho, { lookup: lookup ?? createLookup(config, fetchImpl), fetchImpl, now }) : undefined;
@@ -56,7 +59,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
   // A Zoho-signed-in person the server forgot (restart) is confirmed from the employee list before the link check.
   const confirm = async name => { if (zohoAuth && name && currentLevel(auth, name) === undefined) await zohoAuth.restore(name); };
   if (uploader) {
-    const fail = (res, error) => res.status(error.status || 502).set('Cache-Control', 'no-store').json({ error: error.message });
+    const fail = async (res, error) => res.status(error.outage ? 503 : error.status || 502).set('Cache-Control', 'no-store').json({ error: await outage.messageFor(error, 'upload page') });
     app.get('/upload', (_req, res) => res.set(PAGE_HEADERS).type('html').send(PAGE_HTML));
     app.get('/upload/app.js', (_req, res) => res.set(PAGE_HEADERS).type('js').send(PAGE_JS));
     app.get('/upload/check', async (req, res) => {
@@ -91,7 +94,9 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
         console.log(JSON.stringify({ event: download ? 'download' : 'view', user: doc.user, file_name: doc.path.split('/').pop() }));
       } catch (error) {
         if (res.headersSent) return res.destroy();
-        res.status(error.status || 502).set('Cache-Control', 'no-store').type('text/plain').send(error.message);
+        const message = await outage.messageFor(error, 'document link');
+        if (res.headersSent) return res.destroy();
+        res.status(error.outage ? 503 : error.status || 502).set('Cache-Control', 'no-store').type('text/plain').send(message);
       }
     });
   }
@@ -109,7 +114,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
         const result = await search(input, req.kmsUser);
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
       } catch (error) {
-        return { isError: true, content: [{ type: 'text', text: error.message }] };
+        return { isError: true, content: [{ type: 'text', text: await outage.messageFor(error, 'search_knowledge') }] };
       }
     });
     if (lister) {
@@ -123,7 +128,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
           const result = await lister.list(input, req.kmsUser);
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
         } catch (error) {
-          return { isError: true, content: [{ type: 'text', text: error.message }] };
+          return { isError: true, content: [{ type: 'text', text: await outage.messageFor(error, 'list_documents') }] };
         }
       });
     }
@@ -138,7 +143,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
           const result = departmentsFor(req.kmsUser);
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
         } catch (error) {
-          return { isError: true, content: [{ type: 'text', text: error.message }] };
+          return { isError: true, content: [{ type: 'text', text: await outage.messageFor(error, 'list_departments') }] };
         }
       });
       server.registerTool('get_upload_status', {
@@ -151,7 +156,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
           const result = await uploadStatus.mine(req.kmsUser);
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
         } catch (error) {
-          return { isError: true, content: [{ type: 'text', text: error.message }] };
+          return { isError: true, content: [{ type: 'text', text: await outage.messageFor(error, 'get_upload_status') }] };
         }
       });
       server.registerTool('upload_document', {
@@ -164,7 +169,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
           const result = uploader.make(input, req.kmsUser, baseUrl(req));
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
         } catch (error) {
-          return { isError: true, content: [{ type: 'text', text: error.message }] };
+          return { isError: true, content: [{ type: 'text', text: await outage.messageFor(error, 'upload_document') }] };
         }
       });
     }
@@ -179,7 +184,7 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
           const result = await linker.make(input, req.kmsUser, baseUrl(req));
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
         } catch (error) {
-          return { isError: true, content: [{ type: 'text', text: error.message }] };
+          return { isError: true, content: [{ type: 'text', text: await outage.messageFor(error, 'get_document_link') }] };
         }
       });
     }

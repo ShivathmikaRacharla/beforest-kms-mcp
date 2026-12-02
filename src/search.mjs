@@ -1,3 +1,4 @@
+import { down } from './outage.mjs';
 import { z } from 'zod';
 import { LEVELS } from './auth.mjs';
 
@@ -109,12 +110,12 @@ export function createSearch(config, fetchImpl = fetch, line = createLine(config
         body: JSON.stringify(upstream), signal: AbortSignal.timeout(config.timeoutMs),
       });
     } catch (error) {
-      if (['TimeoutError', 'AbortError'].includes(error.name)) throw new Error('Knowledge search timed out. Please try again.');
-      throw new Error('Knowledge search is unavailable. Please try again later.');
+      if (['TimeoutError', 'AbortError'].includes(error.name)) throw down('search', 'Knowledge search timed out. Please try again.');
+      throw down('search', 'Knowledge search is unavailable. Please try again later.');
     }
-    if (!response.ok) throw new Error(`Knowledge search failed (HTTP ${response.status}).`);
+    if (!response.ok) throw down('search', `Knowledge search failed (HTTP ${response.status}).`);
     try { return resultSchema.parse(await response.json()); }
-    catch { throw new Error('Knowledge search returned an unexpected response.'); }
+    catch { throw down('search', 'Knowledge search returned an unexpected response.'); }
     });
     const allowed = data.matches.filter(match => LEVELS.indexOf(passageLevel(match)) <= LEVELS.indexOf(viewer.level));
     const sent = allowed.slice(0, input.limit);

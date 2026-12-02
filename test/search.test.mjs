@@ -76,7 +76,7 @@ test('official MCP client discovers tool, searches, rejects invalid limits, and 
     assert.equal(calls, 1);
     const fail = await client.callTool({ name: 'search_knowledge', arguments: { question: 'x' } });
     assert.equal(fail.isError, true);
-    assert.match(fail.content[0].text, /HTTP 503/);
+    assert.match(fail.content[0].text, /temporarily unavailable.*try again after 24 hours/);
   } finally { await client.close(); await new Promise(resolve => listener.close(resolve)); }
 });
 
