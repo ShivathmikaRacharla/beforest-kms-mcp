@@ -1,6 +1,8 @@
 // Minimal Dropbox client for the KMS app folder ("KMS-Documents (1)").
 // The app is app-folder scoped, so API paths start at the app folder: "/Team/HR/<file>".
 // Auth uses the refresh token; the short-lived access token is kept in memory only.
+import { down } from './outage.mjs';
+
 const TOKEN_URL = 'https://api.dropboxapi.com/oauth2/token';
 const API = 'https://api.dropboxapi.com/2';
 const CONTENT = 'https://content.dropboxapi.com/2';
@@ -23,8 +25,8 @@ export function createDropbox(config, fetchImpl = fetch, now = Date.now) {
     try {
       return await fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(config.timeoutMs) });
     } catch (error) {
-      if (['TimeoutError', 'AbortError'].includes(error.name)) throw new Error(`Dropbox timed out (${what}). Please try again.`);
-      throw new Error(`Dropbox is unavailable (${what}). Please try again later.`);
+      if (['TimeoutError', 'AbortError'].includes(error.name)) throw down('dropbox', `Dropbox timed out (${what}). Please try again.`);
+      throw down('dropbox', `Dropbox is unavailable (${what}). Please try again later.`);
     }
   };
   const errorSummary = async response => {
@@ -41,9 +43,9 @@ export function createDropbox(config, fetchImpl = fetch, now = Date.now) {
       },
       body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: config.refreshToken }).toString(),
     }, 'sign-in');
-    if (!response.ok) throw new Error(`Dropbox sign-in failed (HTTP ${response.status}).`);
+    if (!response.ok) throw down('dropbox', `Dropbox sign-in failed (HTTP ${response.status}).`);
     const data = await response.json();
-    if (typeof data.access_token !== 'string') throw new Error('Dropbox sign-in returned an unexpected response.');
+    if (typeof data.access_token !== 'string') throw down('dropbox', 'Dropbox sign-in returned an unexpected response.');
     // Refresh five minutes early so a token never expires mid-upload.
     cached = { token: data.access_token, until: now() + Math.max(60, Number(data.expires_in || 14400) - 300) * 1000 };
     return cached.token;
@@ -63,7 +65,7 @@ export function createDropbox(config, fetchImpl = fetch, now = Date.now) {
       if (response.status === 409 && (await errorSummary(response)).startsWith('path/not_found')) {
         throw new Error(`The folder "${folder}" does not exist in Dropbox.`);
       }
-      if (!response.ok) throw new Error(`Dropbox folder check failed (HTTP ${response.status}).`);
+      if (!response.ok) throw down('dropbox', `Dropbox folder check failed (HTTP ${response.status}).`);
       const data = await response.json();
       for (const entry of data.entries || []) if (entry['.tag'] === 'file') names.push(entry.name);
       if (!data.has_more) return names;
@@ -76,7 +78,7 @@ export function createDropbox(config, fetchImpl = fetch, now = Date.now) {
     const files = [];
     let response = await rpc('files/list_folder', { path: '', recursive: true, limit: 2000 });
     for (;;) {
-      if (!response.ok) throw new Error(`Dropbox listing failed (HTTP ${response.status}).`);
+      if (!response.ok) throw down('dropbox', `Dropbox listing failed (HTTP ${response.status}).`);
       const data = await response.json();
       for (const entry of data.entries || []) {
         if (entry['.tag'] === 'file') files.push({ path: entry.path_display, name: entry.name, size: entry.size, added: entry.server_modified });
@@ -90,7 +92,7 @@ export function createDropbox(config, fetchImpl = fetch, now = Date.now) {
   async function findSameContent(folder, hash) {
     let response = await rpc('files/list_folder', { path: folder, limit: 2000 });
     for (;;) {
-      if (!response.ok) throw new Error(`Dropbox folder check failed (HTTP ${response.status}).`);
+      if (!response.ok) throw down('dropbox', `Dropbox folder check failed (HTTP ${response.status}).`);
       const data = await response.json();
       const same = (data.entries || []).find(entry => entry['.tag'] === 'file' && entry.content_hash === hash);
       if (same) return { name: same.name, path: same.path_display };
@@ -110,7 +112,7 @@ export function createDropbox(config, fetchImpl = fetch, now = Date.now) {
       if (summary.startsWith('path/not_found')) throw new Error('That file is no longer in Dropbox.');
       throw new Error(`Dropbox could not open the file (${summary.split('/')[0] || 'HTTP 409'}).`);
     }
-    if (!response.ok || !response.body) throw new Error(`Dropbox could not open the file (HTTP ${response.status}).`);
+    if (!response.ok || !response.body) throw down('dropbox', `Dropbox could not open the file (HTTP ${response.status}).`);
     return response;
   }
 
@@ -127,7 +129,7 @@ export function createDropbox(config, fetchImpl = fetch, now = Date.now) {
       if (summary.startsWith('in_progress')) throw Object.assign(new Error('Dropbox is still preparing the preview. Try View again in a minute, or use the Download link.'), { status: 503 });
       throw Object.assign(new Error('A preview is not available for this file. Please use the Download link.'), { status: 415 });
     }
-    if (!response.ok || !response.body) throw new Error(`Dropbox could not make the preview (HTTP ${response.status}).`);
+    if (!response.ok || !response.body) throw down('dropbox', `Dropbox could not make the preview (HTTP ${response.status}).`);
     return response;
   }
 
@@ -147,9 +149,9 @@ export function createDropbox(config, fetchImpl = fetch, now = Date.now) {
       if (summary.includes('conflict')) return null;
       throw new Error(`Dropbox upload failed (${summary.split('/')[0] || 'HTTP 409'}).`);
     }
-    if (!response.ok) throw new Error(`Dropbox upload failed (HTTP ${response.status}).`);
+    if (!response.ok) throw down('dropbox', `Dropbox upload failed (HTTP ${response.status}).`);
     const data = await response.json();
-    if (typeof data.id !== 'string' || typeof data.rev !== 'string') throw new Error('Dropbox upload returned an unexpected response.');
+    if (typeof data.id !== 'string' || typeof data.rev !== 'string') throw down('dropbox', 'Dropbox upload returned an unexpected response.');
     return { id: data.id, rev: data.rev, name: data.name };
   }
 
