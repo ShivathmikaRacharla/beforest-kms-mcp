@@ -68,7 +68,7 @@ test('official MCP client discovers tool, searches, rejects invalid limits, and 
     assert.equal(rejectedHostStatus, 403);
     await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp')));
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(t => t.name), ['search_knowledge']);
+    assert.deepEqual(tools.map(t => t.name), ['search_knowledge', 'report_problem']);
     const ok = await client.callTool({ name: 'search_knowledge', arguments: { question: 'Policy?' } });
     assert.equal(ok.structuredContent.matches[0].file_name, 'policy.pdf');
     const invalid = await client.callTool({ name: 'search_knowledge', arguments: { question: 'x', limit: 30 } });
