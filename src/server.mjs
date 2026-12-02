@@ -15,14 +15,17 @@ import { FONT_ORIGIN, PAGE_HTML, PAGE_JS } from './upload-page.mjs';
 import { createUploadStatus } from './upload-status.mjs';
 import { createReporter, reportShape } from './problem-report.mjs';
 import { createOutage } from './outage.mjs';
+import { createUsage } from './usage.mjs';
 
 const PAGE_HEADERS = {
   'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src ${FONT_ORIGIN}; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
 };
 
-export function createApp(config, { fetchImpl = fetch, network = readNetworkConfig({}), auth = readAuthConfig({}), dropbox = { enabled: false }, processing = { enabled: false }, upload = readUploadConfig({}), zoho = { enabled: false }, lookup, now = Date.now } = {}) {
+export function createApp(config, { fetchImpl = fetch, network = readNetworkConfig({}), auth = readAuthConfig({}), dropbox = { enabled: false }, processing = { enabled: false }, upload = readUploadConfig({}), zoho = { enabled: false }, lookup, now = Date.now, usageFlushMs } = {}) {
   const app = express();
+  // Who used which tool (never the question), for the pilot dashboard; sent to Windmill once a minute.
+  const usage = createUsage(config, fetchImpl, now, usageFlushMs ? { flushMs: usageFlushMs } : {});
   // A service behind the KMS down -> one clear message to people + an email to the BI team.
   const outage = createOutage(config, fetchImpl, now);
   app.disable('x-powered-by');
@@ -106,6 +109,9 @@ export function createApp(config, { fetchImpl = fetch, network = readNetworkConf
   // JSON is read only here, after the token check; no other address accepts a JSON body.
   app.post('/mcp', express.json({ limit: '64kb' }), async (req, res) => {
     const server = new McpServer({ name: 'beforest-knowledge', version: '0.1.0' });
+    // Every tool is timed and recorded for the person calling it (Zoho-signed-in people only).
+    const register = server.registerTool.bind(server);
+    server.registerTool = (name, definition, handler) => register(name, definition, usage.track(req.kmsUser, name, handler));
     const search = createSearch(config, fetchImpl, searchLine);
     server.registerTool('search_knowledge', {
       title: 'Search Beforest knowledge',
