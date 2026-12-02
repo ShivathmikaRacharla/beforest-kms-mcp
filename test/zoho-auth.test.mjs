@@ -22,11 +22,12 @@ async function setup({ people = { 'asha@beforest.co': { name: 'Asha', level: 'le
   const port = await freePort();
   const base = `http://localhost:${port}`;
   const zoho = readZohoConfig({ ZOHO_CLIENT_ID: ZOHO_ID, ZOHO_CLIENT_SECRET: 'zoho-secret', KMS_AUTH_SIGNING_KEY: 's'.repeat(40), KMS_PUBLIC_URL: base });
-  const state = { people, zohoEmail, searches: [], lookups: 0 };
+  const state = { people, zohoEmail, searches: [], lookups: 0, usage: [] };
   const fetchImpl = async (url, options) => {
     if (String(url).startsWith('https://accounts.zoho.in/oauth/v2/token')) {
       return json({ id_token: idToken({ email: state.zohoEmail, aud: ZOHO_ID, exp: Math.floor(Date.now() / 1000) + 600 }) });
     }
+    if (String(url).includes('/jobs/run/p/f/kms/kms_usage_record')) { state.usage.push(...JSON.parse(options.body).events); return json('job'); }
     if (String(url).endsWith('/oauth2/token')) return json({ access_token: 'a', expires_in: 14400 });
     if (String(url).endsWith('/files/list_folder')) return json({ has_more: false, entries: [] });
     if (String(url).includes('/jobs/run_wait_result/')) {
@@ -36,7 +37,7 @@ async function setup({ people = { 'asha@beforest.co': { name: 'Asha', level: 'le
     throw new Error(`unexpected fetch ${url}`);
   };
   const lookup = async email => { state.lookups++; if (state.lookupDown) throw new Error('down'); return state.people[email] ?? null; };
-  const app = createApp(config, { fetchImpl, zoho, lookup, auth: readAuthConfig({ MCP_USERS: users }), network: readNetworkConfig({}),
+  const app = createApp(config, { fetchImpl, zoho, lookup, auth: readAuthConfig({ MCP_USERS: users }), network: readNetworkConfig({}), usageFlushMs: 30,
     ...(uploads ? { dropbox: { enabled: true, appKey: 'k', appSecret: 's', refreshToken: 'r', timeoutMs: 1000 }, processing: readProcessConfig({ WINDMILL_WEBHOOK_URL: 'https://windmill.example/api/w/test/jobs/run/f/f/kms/process_approved_document_pipeline', WINDMILL_WEBHOOK_TOKEN: 'x' }) } : {}) });
   const listener = await new Promise(resolve => { const s = app.listen(port, '127.0.0.1', () => resolve(s)); });
   return { base, state, close: () => new Promise(resolve => listener.close(resolve)) };
@@ -94,6 +95,10 @@ test('full sign-in: Zoho account in the employee list gets a pass at their level
       assert.equal(result.structuredContent.matches[0].file_name, 't.pdf');
       assert.equal(s.state.searches.at(-1).role, 'leader', 'the level comes from the employee list');
     } finally { await client.close(); }
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const used = s.state.usage.find(e => e.tool === 'search_knowledge');
+    assert.equal(used?.email, 'asha@beforest.co', 'a Zoho sign-in is recorded by email');
+    assert.equal(used.ok, true);
 
     const tampered = tokens.access_token.replace(/.$/, c => (c === 'A' ? 'B' : 'A'));
     assert.equal((await fetch(`${s.base}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${tampered}`, 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
