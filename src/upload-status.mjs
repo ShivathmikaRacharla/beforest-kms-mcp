@@ -1,6 +1,8 @@
 // "What happened to my upload?" Each upload is noted (who, file, folder, indexing job) in Windmill's kms_uploads,
 // and get_upload_status shows a person only their own recent uploads with the state of indexing.
 // Writing the note never affects the upload: it runs after the upload has answered, and failures are only logged.
+import { down } from './outage.mjs';
+
 export const RECORD_SCRIPT = 'f/kms/kms_upload_record';
 export const MINE_SCRIPT = 'f/kms/kms_my_uploads';
 
@@ -27,8 +29,8 @@ export function createUploadStatus(config, fetchImpl = fetch) {
     if (!viewer?.name) throw new Error('Checking uploads needs a signed-in user.');
     let response;
     try { response = await post('run_wait_result', MINE_SCRIPT, { uploader: viewer.name, hours: 24, limit: 5 }, config.timeoutMs); }
-    catch { throw new Error('The upload status could not be checked right now. Please try again in a minute.'); }
-    if (!response.ok) throw new Error('The upload status could not be checked right now. Please try again in a minute.');
+    catch { throw down('upload_status', 'Upload status script did not answer.'); }
+    if (!response.ok) throw down('upload_status', 'Upload status script did not answer.');
     const data = await response.json();
     const uploads = Array.isArray(data?.uploads) ? data.uploads : [];
     console.log(JSON.stringify({ event: 'upload_status', user: viewer.name, returned: uploads.length }));
