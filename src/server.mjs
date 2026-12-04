@@ -254,7 +254,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(dropbox.enabled && processing.enabled ? `list_departments and upload_document are on (max ${Math.round(upload.maxBytes / 1048576)} MB).` : 'list_departments and upload_document are off (needs the Dropbox settings and WINDMILL_WEBHOOK_URL / WINDMILL_WEBHOOK_TOKEN).');
     console.log(`MCP listening on ${network.host}:${listener.address().port}; endpoint /mcp`);
     console.log(auth.enabled || zoho.enabled ? 'Sign-in is required on /mcp.' : 'Authentication is not enabled (local-only mode).');
-    console.log(zoho.enabled ? `Sign in with Zoho is on (${zoho.accountsUrl}, @${zoho.domain} accounts).` : 'Sign in with Zoho is off (ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / KMS_AUTH_SIGNING_KEY not set).');
+    console.log(zoho.enabled ? `Sign in with Zoho is on (${zoho.accountsUrl}, ${zoho.domains.map((d) => `@${d}`).join(', ')} accounts).` : 'Sign in with Zoho is off (ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / KMS_AUTH_SIGNING_KEY not set).');
     if (auth.enabled) console.log(`Token users loaded: ${auth.users.map(user => `${user.name} (${user.level})`).join(', ')}.`);
     else if (zoho.enabled) console.log('No MCP_USERS tokens: people sign in with Zoho only.');
     // Never prints the entry itself: it may contain a token.

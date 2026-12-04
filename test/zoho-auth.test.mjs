@@ -72,6 +72,10 @@ test('Zoho sign-in is off unless all three settings are set, and checks them', (
   assert.throws(() => readZohoConfig({ ZOHO_CLIENT_ID: 'x' }), /together/);
   assert.throws(() => readZohoConfig({ ZOHO_CLIENT_ID: 'x', ZOHO_CLIENT_SECRET: 'y', KMS_AUTH_SIGNING_KEY: 'short' }), /at least 32/);
   assert.throws(() => readZohoConfig({ ZOHO_CLIENT_ID: 'x', ZOHO_CLIENT_SECRET: 'y', KMS_AUTH_SIGNING_KEY: 'k'.repeat(40), ZOHO_ACCOUNTS_URL: 'https://evil.example' }), /Zoho accounts server/);
+  const keys = { ZOHO_CLIENT_ID: 'x', ZOHO_CLIENT_SECRET: 'y', KMS_AUTH_SIGNING_KEY: 'k'.repeat(40) };
+  assert.deepEqual(readZohoConfig(keys).domains, ['beforest.co', 'bewild.life'], 'Beforest and Bewild by default');
+  assert.deepEqual(readZohoConfig({ ...keys, KMS_EMAIL_DOMAIN: ' Beforest.co , @bewild.life ' }).domains, ['beforest.co', 'bewild.life']);
+  assert.throws(() => readZohoConfig({ ...keys, KMS_EMAIL_DOMAIN: 'beforest.co,not a domain' }), /email domains/);
 });
 
 test('full sign-in: Zoho account in the employee list gets a pass at their level, and search uses it', async () => {
@@ -123,13 +127,34 @@ test('renewal re-checks the list: level changes apply, leavers are refused', asy
   } finally { await s.close(); }
 });
 
+test('Bewild work accounts (@bewild.life) in the employee list can sign in at their level', async () => {
+  const s = await setup({ people: { 'pavan@bewild.life': { name: 'Pavan', level: 'employee' } }, zohoEmail: 'Pavan@Bewild.life' });
+  try {
+    const { tokens } = await signIn(s.base);
+    assert.ok(tokens.access_token, 'signed in');
+  } finally { await s.close(); }
+  const notListed = await setup({ people: {}, zohoEmail: 'someone@bewild.life' });
+  try {
+    const { back } = await signIn(notListed.base, { expectCode: false });
+    assert.equal(back.status, 403);
+    assert.match(await back.text(), /No access yet/, 'a Bewild account not in Zoho People is still refused');
+  } finally { await notListed.close(); }
+});
+
 test('non-Beforest accounts and people not in the list are refused with a clear page', async () => {
   const outsider = await setup({ zohoEmail: 'someone@gmail.com' });
   try {
     const { back } = await signIn(outsider.base, { expectCode: false });
     assert.equal(back.status, 403);
-    assert.match(await back.text(), /Not a Beforest account/);
+    const page = await back.text();
+    assert.match(page, /Not a Beforest account/);
+    assert.match(page, /@beforest\.co or @bewild\.life/);
   } finally { await outsider.close(); }
+  const lookalike = await setup({ zohoEmail: 'asha@notbeforest.co' });
+  try {
+    const { back } = await signIn(lookalike.base, { expectCode: false });
+    assert.equal(back.status, 403, 'a domain that only ends with beforest.co is refused');
+  } finally { await lookalike.close(); }
   const unknown = await setup({ people: {} });
   try {
     const { back } = await signIn(unknown.base, { expectCode: false });
