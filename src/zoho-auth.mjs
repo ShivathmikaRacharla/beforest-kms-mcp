@@ -34,8 +34,11 @@ export function readZohoConfig(env = process.env) {
   const publicUrl = new URL(env.KMS_PUBLIC_URL?.trim() || 'https://kms-mcp.ops.beforest.co');
   const accountsUrl = (env.ZOHO_ACCOUNTS_URL?.trim() || 'https://accounts.zoho.in').replace(/\/+$/, '');
   if (!ZOHO_ACCOUNTS.test(accountsUrl)) throw new Error('ZOHO_ACCOUNTS_URL must be a Zoho accounts server, e.g. https://accounts.zoho.in.');
-  const domain = (env.KMS_EMAIL_DOMAIN?.trim() || 'beforest.co').toLowerCase();
-  return { enabled: true, clientId, clientSecret, signingKey, publicUrl, accountsUrl, domain };
+  // Work email domains allowed to sign in (comma-separated). Beforest and Bewild staff are both in Zoho People;
+  // the employee-list check (kms_people) after this still decides who actually gets in.
+  const domains = (env.KMS_EMAIL_DOMAIN?.trim() || 'beforest.co,bewild.life').toLowerCase().split(',').map((d) => d.trim().replace(/^@/, '')).filter(Boolean);
+  if (!domains.length || domains.some((d) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d))) throw new Error('KMS_EMAIL_DOMAIN must be one or more email domains, e.g. beforest.co,bewild.life.');
+  return { enabled: true, clientId, clientSecret, signingKey, publicUrl, accountsUrl, domains };
 }
 
 // Signed, readable, tamper-proof values. Each kind has its own key so one kind can never pass as another.
@@ -198,8 +201,8 @@ export function createZohoAuth(config, { lookup, signedIn = createSignedIn(), fe
     const email = String(claims?.email || '').trim().toLowerCase();
     const audience = Array.isArray(claims?.aud) ? claims.aud : [claims?.aud];
     if (!email || !audience.includes(config.clientId) || !(claims.exp * 1000 > now())) return fail('access_denied');
-    if (!email.endsWith(`@${config.domain}`)) {
-      return res.status(403).type('html').send(page('Not a Beforest account', `You signed in to Zoho as ${email.replace(/[<>&"]/g, '')}. Please sign in with your @${config.domain} work account.`));
+    if (!config.domains.includes(email.split('@').pop())) {
+      return res.status(403).type('html').send(page('Not a Beforest account', `You signed in to Zoho as ${email.replace(/[<>&"]/g, '')}. Please sign in with your work account (${config.domains.map((d) => `@${d}`).join(' or ')}).`));
     }
     let person;
     try { person = await lookup(email); } catch { return fail('temporarily_unavailable'); }
